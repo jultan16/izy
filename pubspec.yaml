@@ -1,21 +1,262 @@
-name: izy
-publish_to: "none"
-description: Izy, application Android de mémorisation avec bulles flottantes.
-version: 1.0.0+1
+import 'dart:convert';
+import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 
-environment:
-  sdk: ">=3.3.0 <4.0.0"
+const blue = Color(0xFF1769FF);
+const violet = Color(0xFF6D35E8);
+const ink = Color(0xFF152144);
+const soft = Color(0xFFF5F7FF);
+const green = Color(0xFF16AA75);
 
-dependencies:
-  flutter:
-    sdk: flutter
-  cupertino_icons: ^1.0.8
-  shared_preferences: ^2.3.2
-  file_picker: ^8.1.2
-  video_player: ^2.9.2
-  audioplayers: ^6.1.0
+void main() => runApp(const IzyApp());
 
-flutter:
-  uses-material-design: true
-  assets:
-    - assets/izy-logo.jpeg
+class Memory {
+ String id, type, content;
+ int due, intervalMs, endAt;
+ Memory({required this.id, required this.type, required this.content,
+  required this.due, this.intervalMs = 60000, this.endAt = 0});
+ bool get ready => due <= DateTime.now().millisecondsSinceEpoch;
+ bool get active => endAt > DateTime.now().millisecondsSinceEpoch;
+ Map<String, dynamic> toJson() => {'id': id, 'type': type, 'content': content,
+  'due': due, 'intervalMs': intervalMs, 'endAt': endAt};
+ factory Memory.fromJson(Map<String, dynamic> j) => Memory(
+  id: j['id'], type: j['type'], content: j['content'] ?? '', due: j['due'],
+  intervalMs: j['intervalMs'] ?? 60000, endAt: j['endAt'] ?? 0);
+}
+
+class IzyApp extends StatefulWidget {
+ const IzyApp({super.key});
+ @override
+ State<IzyApp> createState() => _IzyAppState();
+}
+
+class _IzyAppState extends State<IzyApp> {
+ final memories = <Memory>[];
+ String? reviewId;
+ @override
+ void initState() {
+  super.initState();
+  IzyBridge.init();
+  IzyBridge.requestPermission();
+  _load();
+  IzyBridge.onOpenMemory = (id) => setState(() => reviewId = id);
+ }
+ Future<void> _load() async {
+  final p = await SharedPreferences.getInstance();
+  final saved = p.getStringList('memories');
+  if (saved == null || saved.isEmpty) {
+   final now = DateTime.now().millisecondsSinceEpoch;
+   memories.addAll([
+    Memory(id: 'hello', type: 'text', content: 'Hello = Bonjour, Thank you = Merci',
+     due: now + 10000, intervalMs: 60000, endAt: now + 3600000),
+    Memory(id: 'photo', type: 'photo', content: '',
+     due: now + 20000, intervalMs: 120000, endAt: now + 3600000),
+   ]);
+   await _save();
+  } else {
+   memories.addAll(saved.map((x) => Memory.fromJson(jsonDecode(x))));
+  }
+  final now = DateTime.now().millisecondsSinceEpoch;
+  for (final m in memories) {
+   if (m.active) {
+    if (m.due <= now) m.due = now + m.intervalMs;
+    await IzyBridge.schedule(m);
+   }
+  }
+  if (mounted) setState(() {});
+ }
+ Future<void> _save() async {
+  final p = await SharedPreferences.getInstance();
+  await p.setStringList('memories', memories.map((m) => jsonEncode(m.toJson())).toList());
+ }
+ Future<void> _add(String type, String content, int intervalMs, int durationMs) async {
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final m = Memory(
+   id: DateTime.now().microsecondsSinceEpoch.toString(),
+   type: type, content: content,
+   due: now + intervalMs, intervalMs: intervalMs, endAt: now + durationMs);
+  memories.add(m);
+  await _save();
+  await IzyBridge.schedule(m);
+  setState(() {});
+ }
+ Future<void> _answer(bool know) async {
+  reviewId = null;
+  setState(() {});
+ }
+ @override
+ Widget build(BuildContext context) => MaterialApp(
+  debugShowCheckedModeBanner: false,
+  theme: ThemeData(
+   useMaterial3: true, scaffoldBackgroundColor: soft,
+   colorScheme: ColorScheme.fromSeed(seedColor: blue), fontFamily: 'Arial'),
+  home: HomePage(
+   memories: memories, reviewId: reviewId, onAdd: _add,
+   onDelete: (m) async {
+    memories.remove(m);
+    await _save();
+    await IzyBridge.stop(m);
+    setState(() {});
+   },
+   onReview: (m) => setState(() => reviewId = m.id),
+   onAnswer: _answer));
+}
+
+class HomePage extends StatefulWidget {
+ final List<Memory> memories;
+ final String? reviewId;
+ final Future<void> Function(String, String, int, int) onAdd;
+ final Future<void> Function(Memory) onDelete;
+ final void Function(Memory) onReview;
+ final Future<void> Function(bool) onAnswer;
+ const HomePage({super.key, required this.memories, required this.reviewId,
+  required this.onAdd, required this.onDelete, required this.onReview, required this.onAnswer});
+ @override
+ State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+ @override
+ Widget build(BuildContext context) {
+  final ready = widget.memories.where((m) => m.ready && m.active).toList();
+  final List<Widget> content = [
+   Row(children: [
+    ClipRRect(
+     borderRadius: BorderRadius.circular(15),
+     child: Image.asset('assets/izy-logo.jpeg', width: 50, height: 50,
+      fit: BoxFit.cover, alignment: const Alignment(0, -.55))),
+    const SizedBox(width: 11),
+    const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+     Text('izy', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900, letterSpacing: -1.5)),
+     Text('MÉMORISATION SIMPLE', style: TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold, letterSpacing: .8)),
+    ])),
+    _AddButton(onTap: () => _openAdd(context)),
+   ]),
+   const SizedBox(height: 27),
+   const Text('APPRENDRE AUTREMENT', style: TextStyle(color: blue, fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
+   const SizedBox(height: 8),
+   const Text('Les bonnes idées\nreviennent au bon moment.',
+    style: TextStyle(color: ink, fontSize: 35, height: .98, fontWeight: FontWeight.w900, letterSpacing: -2)),
+   const SizedBox(height: 14),
+   const Text('Programme une information. Quand elle est prête, izy la fait apparaître dans une bulle à revoir.',
+    style: TextStyle(color: Colors.grey, fontSize: 16, height: 1.5)),
+   const SizedBox(height: 16),
+   SizedBox(height: 50, child: _AddButton(full: true, onTap: () => _openAdd(context))),
+   const SizedBox(height: 13),
+   const Row(children: [
+    Icon(Icons.check_circle, color: green, size: 20),
+    SizedBox(width: 7),
+    Text('Tes contenus restent dans ton téléphone',
+     style: TextStyle(color: green, fontWeight: FontWeight.bold, fontSize: 12))
+   ]),
+   const SizedBox(height: 22),
+   _Phone(memories: ready, onTap: widget.onReview),
+   const SizedBox(height: 24),
+   Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+    const Text('Mes informations', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+    Text('${ready.length} prête${ready.length > 1 ? 's' : ''}',
+     style: const TextStyle(color: blue, fontWeight: FontWeight.bold, fontSize: 12)),
+   ]),
+   const SizedBox(height: 10),
+   ...widget.memories.map((m) => _MemoryTile(memory: m, onDelete: () => widget.onDelete(m))),
+  ];
+  return Scaffold(body: SafeArea(child: Stack(children: [
+   ListView(padding: const EdgeInsets.fromLTRB(18, 16, 18, 34), children: content),
+   if (widget.reviewId != null)
+    _ReviewOverlay(
+     memory: widget.memories.firstWhere((m) => m.id == widget.reviewId),
+     onAnswer: widget.onAnswer),
+  ])));
+ }
+ void _openAdd(BuildContext context) => showModalBottomSheet(
+  context: context, isScrollControlled: true,
+  backgroundColor: Colors.transparent,
+  builder: (_) => AddSheet(onAdd: widget.onAdd));
+}
+
+class _AddButton extends StatelessWidget {
+ final VoidCallback onTap;
+ final bool full;
+ const _AddButton({required this.onTap, this.full = false});
+ @override
+ Widget build(BuildContext context) => SizedBox(
+  width: full ? double.infinity : null, height: full ? 50 : 46,
+  child: FilledButton(
+   onPressed: onTap,
+   style: FilledButton.styleFrom(backgroundColor: blue,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+    padding: const EdgeInsets.symmetric(horizontal: 16)),
+   child: const Text('+ Ajouter', style: TextStyle(fontWeight: FontWeight.w900))));
+}
+
+class _Phone extends StatelessWidget {
+ final List<Memory> memories;
+ final void Function(Memory) onTap;
+ const _Phone({required this.memories, required this.onTap});
+ @override
+ Widget build(BuildContext context) {
+  final lefts = [35.0, 192.0, 95.0, 170.0];
+  final tops = [190.0, 250.0, 350.0, 405.0];
+  return Center(child: Container(
+   width: 320, height: 520, padding: const EdgeInsets.all(10),
+   decoration: BoxDecoration(color: const Color(0xFF253B70),
+    borderRadius: BorderRadius.circular(36),
+    boxShadow: const [BoxShadow(color: Color(0x44253970), blurRadius: 28, offset: Offset(0, 16))]),
+   child: ClipRRect(borderRadius: BorderRadius.circular(27),
+    child: Container(color: const Color(0xFFEAF0FF), child: Stack(children: [
+     Positioned(top: 0, left: 104, child: Container(width: 110, height: 25,
+      decoration: const BoxDecoration(color: Color(0xFF253B70),
+       borderRadius: BorderRadius.vertical(bottom: Radius.circular(16))))),
+     const Positioned(top: 44, left: 20, child: Text('izy •',
+      style: TextStyle(color: blue, fontWeight: FontWeight.w900, fontSize: 12))),
+     const Positioned(top: 43, right: 20, child: Text('Android',
+      style: TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 11))),
+     const Positioned(top: 88, left: 20, child: Text('À revoir',
+      style: TextStyle(color: ink, fontSize: 25, fontWeight: FontWeight.w900))),
+     Positioned(top: 123, left: 20,
+      child: Text('${memories.length} bulle${memories.length > 1 ? 's' : ''} prête${memories.length > 1 ? 's' : ''}',
+       style: const TextStyle(color: Colors.grey, fontSize: 12))),
+     if (memories.isEmpty)
+      const Center(child: Text('Ton espace de rappel\nTouche une bulle quand elle apparaît.',
+       textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
+     ...memories.asMap().entries.map((entry) => Positioned(
+      left: lefts[entry.key % 4], top: tops[entry.key % 4],
+      child: GestureDetector(onTap: () => onTap(entry.value), child: _Bubble(memory: entry.value)))),
+    ])))));
+ }
+}
+
+class _Bubble extends StatelessWidget {
+ final Memory memory;
+ const _Bubble({required this.memory});
+ @override
+ Widget build(BuildContext context) {
+  Widget child;
+  if (memory.type == 'text')
+   child = const Text('abc', style: TextStyle(color: Colors.white, fontStyle: FontStyle.italic, fontWeight: FontWeight.w900, fontSize: 20));
+  else if (memory.type == 'audio')
+   child = const Text('♫', style: TextStyle(color: Colors.white, fontSize: 31));
+  else if (memory.type == 'photo' && memory.content.isNotEmpty && File(memory.content).existsSync())
+   child = Image.file(File(memory.content), fit: BoxFit.cover, width: 76, height: 76);
+  else
+   child = Text(memory.type == 'video' ? '▶' : memory.type == 'photo' ? '☀' : '♫',
+    style: const TextStyle(color: Colors.white, fontSize: 25));
+  return Container(width: 76, height: 76, alignment: Alignment.center,
+   decoration: BoxDecoration(shape: BoxShape.circle,
+    color: memory.type == 'text' ? blue : memory.type == 'audio' ? Colors.black
+     : memory.type == 'video' ? violet : const Color(0xFFF3AE65),
+    border: Border.all(color: Colors.white, width: 4),
+    boxShadow: const [BoxShadow(color: Color(0x33253970), blurRadius: 12, offset: Offset(0, 5))]),
+   child: ClipOval(child: child));
+ }
+}
+
+class _MemoryTile extends StatelessWidget {
+ final Memory memory;
+ final VoidCallback onDelete;
+ const _MemoryTile({required this.memory, required
