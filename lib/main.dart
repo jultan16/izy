@@ -595,8 +595,13 @@ class _ReviewOverlay extends StatelessWidget {
                   const Icon(Icons.music_note, size: 82, color: Colors.black)
                 else if (memory.type == 'video')
                   const Icon(Icons.play_circle_fill, size: 86, color: violet)
-                else
-                  const Icon(Icons.photo, size: 86, color: blue),
+                else if (memory.content.isNotEmpty && File(memory.content).existsSync())
+  ClipRRect(
+    borderRadius: BorderRadius.circular(18),
+    child: Image.file(File(memory.content),
+        width: 260, height: 260, fit: BoxFit.cover))
+else
+  const Icon(Icons.photo, size: 86, color: blue),
                 const SizedBox(height: 18),
                 Row(children: [
                   Expanded(
