@@ -16,7 +16,10 @@ class BubbleAlarmReceiver : BroadcastReceiver() {
             val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val intent = Intent(context, BubbleAlarmReceiver::class.java).apply { putExtra("id",id); putExtra("type",type); putExtra("content",content) }
             val pi = PendingIntent.getBroadcast(context, id.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, pi)
+            if (android.os.Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms())
+    alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, pi)
+else
+    alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, pi)
         }
     }
 }
