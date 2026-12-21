@@ -63,13 +63,9 @@ class _IzyAppState extends State<IzyApp> {
     } else {
       memories.addAll(saved.map((x) => Memory.fromJson(jsonDecode(x))));
     }
-    for (final m in memories) {
-      if (!m.ready)
-        await IzyBridge.schedule(m);
-      else
-        await IzyBridge.show(m);
+        for (final m in memories) {
+      if (!m.ready) await IzyBridge.schedule(m);
     }
-    await IzyBridge.requestPermission();
     if (mounted) setState(() {});
   }
 
