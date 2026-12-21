@@ -41,6 +41,7 @@ class _IzyAppState extends State<IzyApp> {
   void initState() {
     super.initState();
     IzyBridge.init();
+    IzyBridge.requestPermission();
     _load();
     IzyBridge.onOpenMemory = (id) => setState(() => reviewId = id);
   }
