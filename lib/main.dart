@@ -464,4 +464,21 @@ class _VideoPlayerState extends State<_VideoPlayer> {
   if (!controller.value.isInitialized)
    return const SizedBox(height: 220, child: Center(child: CircularProgressIndicator()));
   return Column(children: [
-   ClipRRect(borderRadius: B
+   ClipRRect(borderRadius: BorderRadius.circular(16),child:AspectRatio(aspectRatio:controller.value.aspectRatio,child:VideoPlayer(controller))),
+const SizedBox(height:8),
+Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+IconButton(icon:Icon(controller.value.isPlaying?Icons.pause_circle:Icons.play_circle,size:44),onPressed:()=>setState((){controller.value.isPlaying?controller.pause():controller.play();})),
+IconButton(icon:const Icon(Icons.replay,size:32),onPressed:(){controller.seekTo(Duration.zero);controller.play();}),
+]),
+VideoProgressIndicator(controller,allowScrubbing:true),
+]);}}
+class _AudioPlayer extends StatefulWidget{final String path;const _AudioPlayer({required this.path});@override State<_AudioPlayer> createState()=>_AudioPlayerState();}
+class _AudioPlayerState extends State<_AudioPlayer>{late final VideoPlayerController c;@override void initState(){super.initState();c=VideoPlayerController.file(File(widget.path))..initialize().then((_){if(mounted)setState((){});c.play();});c.addListener((){if(mounted)setState((){});});}
+@override void dispose(){c.dispose();super.dispose();}
+@override Widget build(BuildContext context)=>Column(children:[const Icon(Icons.music_note,size:64),const SizedBox(height:8),Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(icon:Icon(c.value.isPlaying?Icons.pause_circle:Icons.play_circle,size:56),onPressed:()=>setState((){c.value.isPlaying?c.pause():c.play();})),IconButton(icon:const Icon(Icons.replay,size:36),onPressed:(){c.seekTo(Duration.zero);c.play();})]),if(c.value.isInitialized)VideoProgressIndicator(c,allowScrubbing:true)]);}
+class IzyBridge{static const _ch=MethodChannel('izy.overlay');static void Function(String)? onOpenMemory;
+static Future<void> init()async{_ch.setMethodCallHandler((call)async{if(call.method=='openMemory'&&call.arguments is String)onOpenMemory?.call(call.arguments as String);});try{final id=await _ch.invokeMethod<String>('getPendingMemoryId');if(id!=null)onOpenMemory?.call(id);}catch(_){}}
+static Future<void> requestPermission()async{try{await _ch.invokeMethod('requestOverlayPermission');}catch(_){}}
+static Future<void> schedule(Memory m)async{try{await _ch.invokeMethod('scheduleBubble',{'id':m.id,'type':m.type,'content':m.content,'due':m.due,'interval':m.intervalMs,'endAt':m.endAt});}catch(_){}}
+static Future<void> show(Memory m)async{try{await _ch.invokeMethod('showBubble',{'id':m.id,'type':m.type,'content':m.content});}catch(_){}}
+static Future<void> stop(Memory m)async{try{await _ch.invokeMethod('stopBubble',{'id':m.id});}catch(_){}}}
